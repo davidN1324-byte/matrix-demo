@@ -1,0 +1,29 @@
+# LiveKit (media server for Element Call) on the VPS. Created by matrix-vps-install.sh: /etc/livekit/livekit.yaml (640 root:livekit).
+# Key and secret are written by: sudo matrix-keys livekit <key> <secret> (values from .env at home: keys.sh vps).
+# Media is encrypted by the participants (E2EE): the server sees only encrypted packets.
+port: 7880                 # signalling: closed to the outside by ufw, reachable only from home through wg1
+# 7880 listens only on loopback (checks: matrix-check) and the tunnel address: invisible from the internet
+# even without ufw. This is the signalling port only: media (7881, 7882) and TURN (3478) have their own settings
+bind_addresses:
+  - 127.0.0.1
+  - 10.9.0.1
+log_level: info
+rtc:
+  tcp_port: 7881           # media over TCP (if UDP is blocked)
+  udp_port: 7882           # media over UDP: one port for everyone
+  use_external_ip: false
+  node_ip: <VPS_PUBLIC_IP> # the VPS's main public IPv4
+  # Public addresses only for media: otherwise LiveKit answers clients from a tunnel address (10.9.0.1 on wg1)
+  # and UDP does not work — Element falls back to TCP 7881 and audio stutters
+  ips:
+    excludes: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]
+turn:
+  enabled: true
+  domain: turn.<DOMAIN>
+  udp_port: 3478           # TURN/UDP (A record turn.<DOMAIN> -> this VPS, no Cloudflare proxy)
+  # No TURN/TLS, and do NOT set tls_port: with it LiveKit hands clients turns:turn.<DOMAIN>:443, where no TURN
+  # answers, and after UDP and TCP failures moves the call to that address only
+room:
+  auto_create: false       # rooms are created only by lk-jwt-service (Matrix call participants)
+keys:
+  <LIVEKIT_API_KEY>: <LIVEKIT_API_SECRET>

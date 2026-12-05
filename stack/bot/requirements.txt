@@ -1,0 +1,14 @@
+# Versions are pinned. Update together with the project (docs/changelog.md)
+mautrix==0.21.2
+python-olm==3.2.16
+pycryptodome==3.24.1
+unpaddedbase64==2.1.0
+base58==2.1.1
+aiosqlite==0.22.1
+aiohttp==3.14.5
+yarl==1.25.1
+attrs==26.1.0
+# the mautrix key store imports asyncpg (an exception class), even with sqlite
+asyncpg==0.32.0
+# invitation QR code (command qr): pure Python, no dependencies
+segno==1.6.6

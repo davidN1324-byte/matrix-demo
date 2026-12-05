@@ -1,0 +1,384 @@
+name: matrix
+
+# Matrix (Synapse + MAS + Element Web + lk-jwt-service) on a home PC.
+# Login: Element -> MAS -> Authentik (id.DOMAIN): passkey, or password + second factor.
+# Registration only with Authentik invitations (scripts/users.sh invite create).
+# Internet access ONLY through the VPS and a dedicated WireGuard tunnel wg1 (wireguard container).
+# No ports on the host, except the admin panel on 127.0.0.1:8088 (profile admin).
+# Profiles: admin (Synapse admin panel), backup (backups), bot (admin bot, docs/stack/admin-bot.md).
+# The LiveKit media server for calls runs on the VPS (vps/); only its signalling channel comes here.
+#
+# All data lives on an ext4 partition labelled matrix (DATA_ROOT). Volumes are named volumes with driver local + o=bind:
+# if the folder is missing (disk not mounted), the container will not start and will not write to the system disk.
+# Service configs (synapse, mas, element) are rendered by the one-shot service render (render/render.sh) on every start.
+#
+# DATA_ROOT:
+#   Linux:                    /mnt/matrix
+#   Windows (Docker Desktop): /mnt/wsl/matrix or /run/desktop/mnt/host/wsl/matrix (chosen by start.ps1)
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-authentik: &authentik
+  restart: unless-stopped
+  # version: default here; newer — AUTHENTIK_IMAGE in .env (written only by scripts/image-update.sh)
+  image: ${AUTHENTIK_IMAGE:-ghcr.io/goauthentik/server:2026.11.0}
+  depends_on:
+    db-init: { condition: service_completed_successfully }
+  shm_size: 512mb
+  environment:
+    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?run sync.sh or init.sh}
+    AUTHENTIK_POSTGRESQL__HOST: db
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_DB_PASSWORD:?}
+    # Used only on the very first start (creates akadmin and the API token for users.sh)
+    AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:?}
+    AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:?}
+    AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@${DOMAIN:?}
+    # Public address of Authentik (required since 2026.11: without it the server does not start — "No base URL is configured")
+    AUTHENTIK_WEB__BASE_URL: https://id.${DOMAIN:?}
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    AUTHENTIK_LOG_LEVEL: warning
+    # For authentik/blueprints/matrix.yaml (!Env)
+    MATRIX_DOMAIN: ${DOMAIN:?}
+    MAS_UPSTREAM_ID: ${MAS_UPSTREAM_ID:?}
+    MAS_UPSTREAM_CLIENT_ID: ${MAS_UPSTREAM_CLIENT_ID:?}
+    MAS_UPSTREAM_CLIENT_SECRET: ${MAS_UPSTREAM_CLIENT_SECRET:?}
+  volumes:
+    # nocopy: Docker does not copy image content into the volume (/data/media is a symlink, which cannot be created on a bind volume)
+    - type: volume
+      source: authentik_data
+      target: /data
+      volume:
+        nocopy: true
+    - ./authentik/blueprints:/blueprints/custom:ro
+  networks: [backend]
+
+services:
+  # One-shot: synapse, mas, element configs from templates/ and .env (render/render.sh). Nothing starts without it
+  render:
+    build: ./render
+    image: matrix-render:1
+    pull_policy: build
+    restart: "no"
+    network_mode: none
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      ADMIN_USER: ${ADMIN_USER:?run scripts/init.sh}
+      SYNAPSE_DB_PASSWORD: ${SYNAPSE_DB_PASSWORD:?}
+      MAS_DB_PASSWORD: ${MAS_DB_PASSWORD:?}
+      SYNAPSE_MACAROON_SECRET: ${SYNAPSE_MACAROON_SECRET:?}
+      SYNAPSE_FORM_SECRET: ${SYNAPSE_FORM_SECRET:?}
+      MAS_SYNAPSE_SECRET: ${MAS_SYNAPSE_SECRET:?}
+      MAS_ENCRYPTION_SECRET: ${MAS_ENCRYPTION_SECRET:?}
+      MAS_ADMIN_CLIENT_ID: ${MAS_ADMIN_CLIENT_ID:?}
+      MAS_ADMIN_CLIENT_SECRET: ${MAS_ADMIN_CLIENT_SECRET:?}
+      MAS_UPSTREAM_ID: ${MAS_UPSTREAM_ID:?}
+      MAS_UPSTREAM_CLIENT_ID: ${MAS_UPSTREAM_CLIENT_ID:?}
+      MAS_UPSTREAM_CLIENT_SECRET: ${MAS_UPSTREAM_CLIENT_SECRET:?run sync.sh or init.sh}
+      LOGIN_MODE: ${LOGIN_MODE:-passkey}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      MEDIA_RETENTION_DAYS: ${MEDIA_RETENTION_DAYS:-}
+    volumes:
+      - ./templates:/templates:ro
+      - secrets_dir:/secrets:ro
+      - synapse_config:/out/synapse
+      - mas_config:/out/mas
+      - element_config:/out/element
+
+  db:
+    <<: *restart
+    image: postgres:16.16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/init.sh}
+      # Synapse requires the C locale (string collation)
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C"
+      # Roles and databases synapse, mas are created by postgres/init-db.sh on first start
+      SYNAPSE_DB_PASSWORD: ${SYNAPSE_DB_PASSWORD:?}
+      MAS_DB_PASSWORD: ${MAS_DB_PASSWORD:?}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/init-db.sh:/docker-entrypoint-initdb.d/10-init-db.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: role and database authentik (created if missing; password from .env). Also works on an existing
+  # cluster, where postgres/init-db.sh no longer runs
+  db-init:
+    image: postgres:16.16
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+    entrypoint: ["bash", "/ensure-db.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      AUTHENTIK_DB_PASSWORD: ${AUTHENTIK_DB_PASSWORD:?run sync.sh or init.sh}
+    volumes:
+      - ./postgres/ensure-db.sh:/ensure-db.sh:ro
+    networks: [backend]
+
+  synapse:
+    <<: *restart
+    image: ${SYNAPSE_IMAGE:-matrixdotorg/synapse:v1.165.0}
+    depends_on:
+      render: { condition: service_completed_successfully }
+      db: { condition: service_healthy }
+    environment:
+      SYNAPSE_CONFIG_PATH: /config/homeserver.yaml
+      UID: "991"
+      GID: "991"
+    volumes:
+      - synapse_config:/config:ro
+      - synapse_data:/data
+      - synapse_logs:/logs
+    # frontend: sending push notifications to phones (Element gateway -> Apple/Google)
+    networks: [backend, frontend]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8008/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  mas:
+    <<: *restart
+    # matrix-authentication-service; newer version — MAS_IMAGE in .env (scripts/image-update.sh)
+    image: ${MAS_IMAGE:-ghcr.io/element-hq/matrix-authentication-service:1.29.0}
+    command: ["server", "--config", "/config/config.yaml"]
+    depends_on:
+      render: { condition: service_completed_successfully }
+      db: { condition: service_healthy }
+    volumes:
+      - mas_config:/config:ro
+    networks: [backend]
+
+  # Authentik: passkey login, second factor, invitations. Configures itself from
+  # authentik/blueprints/matrix.yaml (login flow, invitation enrollment, application for MAS).
+  # backend network only: reachable from outside through Caddy (id.DOMAIN)
+  authentik-server:
+    <<: *authentik
+    command: server
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  authentik-worker:
+    <<: *authentik
+    command: worker
+
+  element-web:
+    <<: *restart
+    image: ${ELEMENT_IMAGE:-vectorim/element-web:v1.12.35}
+    # config.json is served by Caddy from $DATA_ROOT/config/element (written by render.sh); the image is only the client
+    environment:
+      # the image's nginx listens on 80 by default; Caddy uses element-web:8080 (rootless image, port > 1024)
+      ELEMENT_WEB_PORT: "8080"
+    networks: [frontend]
+
+  lk-jwt-service:
+    <<: *restart
+    image: ${LKJWT_IMAGE:-ghcr.io/element-hq/lk-jwt-service:0.10.0}
+    environment:
+      LIVEKIT_URL: wss://rtc.${DOMAIN:?}/livekit/sfu
+      LIVEKIT_KEY: ${LIVEKIT_API_KEY:?}
+      LIVEKIT_SECRET: ${LIVEKIT_API_SECRET:?}
+      LIVEKIT_JWT_BIND: ":8080"
+      LIVEKIT_FULL_ACCESS_HOMESERVERS: ${DOMAIN:?}
+      # While certificates are staging (test), TLS verification fails: uncomment temporarily
+      # LIVEKIT_INSECURE_SKIP_VERIFY_TLS: YES_I_KNOW_WHAT_I_AM_DOING
+    networks: [frontend]
+
+  caddy:
+    <<: *restart
+    # Caddy with the Cloudflare plugin (DNS-01), built on start
+    build: ./caddy
+    image: matrix-caddy:2.11-cf
+    pull_policy: build
+    depends_on:
+      render: { condition: service_completed_successfully }
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    ports:
+      # Admin panel: only from this PC (profile admin), see docs/stack/first-setup.md
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - element_config:/srv/element:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - caddy_logs:/logs
+    networks:
+      frontend:
+        ipv4_address: 172.31.0.20
+        # Containers reach the public names directly at Caddy (port 443, not via the VPS):
+        # lk-jwt-service -> DOMAIN / matrix.DOMAIN (openid check of a call participant)
+        aliases:
+          - ${DOMAIN:?}
+          - matrix.${DOMAIN:?}
+          - auth.${DOMAIN:?}
+          - chat.${DOMAIN:?}
+          - rtc.${DOMAIN:?}
+          - id.${DOMAIN:?}
+      backend:
+        # MAS (backend only) reaches Authentik by its public name through Caddy: the issuer must match
+        aliases:
+          - id.${DOMAIN:?}
+
+  # Tunnel wg1 to the VPS (10.9.0.2 <-> 10.9.0.1).
+  #   VPS -> 10.9.0.2:8443 -> caddy:8443 (all public HTTPS)
+  #   containers -> wireguard:7880 -> VPS 10.9.0.1:7880 (LiveKit signalling)
+  wireguard:
+    <<: *restart
+    build: ./wireguard
+    image: matrix-wireguard:1
+    pull_policy: build
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    environment:
+      WG_PRIVATE_KEY: ${WG_PRIVATE_KEY:-}
+      WG_VPS_PUBLIC_KEY: ${WG_VPS_PUBLIC_KEY:-}
+      WG_ENDPOINT: ${WG_ENDPOINT:-}
+      WG_MTU: ${WG_MTU:-}
+      WG_VPS_PORTS: "7880"
+    healthcheck:
+      test: ["CMD", "sh", "/entrypoint.sh", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      frontend:
+        ipv4_address: 172.31.0.11
+
+  # Admin bot (profile bot, docs/stack/admin-bot.md): members and invitations from an encrypted Element chat.
+  # backend network only (no internet, no ports): Synapse, MAS admin API, Authentik API. Commands only from
+  # BOT_ADMINS on a verified device and after an authenticator-app code. Enable: users.sh bot setup
+  admin-bot:
+    <<: *restart
+    build: ./bot
+    image: matrix-admin-bot:1
+    pull_policy: build
+    profiles: [bot]
+    depends_on:
+      synapse: { condition: service_healthy }
+      mas: { condition: service_started }
+      authentik-server: { condition: service_healthy }
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      ADMIN_USER: ${ADMIN_USER:?}
+      BOT_ADMINS: ${BOT_ADMINS:-}
+      BOT_AUTODELETE_MIN: ${BOT_AUTODELETE_MIN:-30}
+      BOT_PICKLE_KEY: ${BOT_PICKLE_KEY:?run sync.sh or init.sh}
+      AUTHENTIK_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:?}
+      MAS_ADMIN_CLIENT_ID: ${MAS_ADMIN_CLIENT_ID:?}
+      MAS_ADMIN_CLIENT_SECRET: ${MAS_ADMIN_CLIENT_SECRET:?}
+      # backup notifications only if the backup profile is enabled for this run (up.sh drops it without the partition)
+      BOT_PROFILES: ${COMPOSE_PROFILES:-}
+      BACKUP_INTERVAL_MIN: ${BACKUP_INTERVAL_MIN:-60}
+      HOST_DATA_ROOT: ${DATA_ROOT:?}   # only for command hints in notifications
+    volumes:
+      - bot_data:/data
+      - status_dir:/status:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "python", "-m", "adminbot", "health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+  synapse-admin:
+    <<: *restart
+    image: ${SYNAPSE_ADMIN_IMAGE:-etkecc/synapse-admin:v1.5.2}
+    profiles: [admin]
+    networks: [backend]
+
+  # Backup: a restic snapshot every hour when something changed, to the matrix-backup partition. docs/stack/backup.md
+  backup:
+    <<: *restart
+    build:
+      context: ./backup
+      args: { RESTIC_IMAGE: "${RESTIC_IMAGE:-restic/restic:0.19.1}" }
+    image: matrix-backup:1
+    pull_policy: build
+    profiles: [backup]
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      BACKUP_KEEP_HOURS: ${BACKUP_KEEP_HOURS:-48}
+      BACKUP_INTERVAL_MIN: ${BACKUP_INTERVAL_MIN:-60}
+      BACKUP_FORCE_HOURS: ${BACKUP_FORCE_HOURS:-24}
+      BACKUP_MAX_USE_PCT: ${BACKUP_MAX_USE_PCT:-90}
+    volumes:
+      - synapse_data:/data/synapse:ro
+      - stack_dir:/data/stack:ro
+      - config_dir:/data/config:ro
+      - secrets_dir:/data/secrets:ro
+      - authentik_data:/data/authentik:ro
+      - bot_data:/data/bot:ro
+      - status_dir:/data/status
+      - dumps:/data/dumps
+      - backup_repo:/backup
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "bash", "/usr/local/bin/backupd.sh", "health"]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 20m
+
+x-bind: &bind
+  driver: local
+
+volumes:
+  pg_data:        { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/postgres" } }
+  synapse_config: { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/config/synapse" } }
+  synapse_data:   { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/synapse" } }
+  synapse_logs:   { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/logs/synapse" } }
+  mas_config:     { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/config/mas" } }
+  element_config: { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/config/element" } }
+  secrets_dir:    { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/secrets" } }
+  config_dir:     { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/config" } }
+  caddy_data:     { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/caddy/data" } }
+  caddy_config:   { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/caddy/config" } }
+  caddy_logs:     { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/logs/caddy" } }
+  stack_dir:      { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/stack" } }
+  authentik_data: { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/authentik/data" } }
+  dumps:          { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/dumps" } }
+  bot_data:       { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/bot" } }
+  status_dir:     { <<: *bind, driver_opts: { type: none, o: bind, device: "${DATA_ROOT:?}/status" } }
+  backup_repo:    { <<: *bind, driver_opts: { type: none, o: bind, device: "${BACKUP_ROOT:-/mnt/matrix-backup}" } }
+
+networks:
+  backend:
+    internal: true   # DB, Synapse API, MAS — no outbound access
+  frontend:
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+          # automatic addresses only from the upper half: nobody takes the fixed .11 wireguard and .20 caddy
+          ip_range: 172.31.0.128/25

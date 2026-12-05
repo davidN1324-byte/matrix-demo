@@ -1,0 +1,109 @@
+# Synapse. GENERATED AUTOMATICALLY: render/render.sh from stack/templates/homeserver.yaml.tmpl on every up.sh.
+# Do not edit $DATA_ROOT/config/synapse/homeserver.yaml — changes would be lost. Settings go through .env.
+
+server_name: "${DOMAIN}"
+public_baseurl: "https://matrix.${DOMAIN}/"
+pid_file: /data/homeserver.pid
+signing_key_path: /data/signing.key
+media_store_path: /data/media_store
+log_config: /config/log.yaml
+report_stats: false
+admin_contact: "mailto:admin@${DOMAIN}"
+
+listeners:
+  # Only the client API and openid (needed by lk-jwt-service for calls). No federation.
+  - port: 8008
+    type: http
+    tls: false
+    x_forwarded: true
+    bind_addresses: ["0.0.0.0"]
+    resources:
+      - names: [client, openid]
+        compress: false
+
+database:
+  name: psycopg2
+  args:
+    host: db
+    user: synapse
+    password: "${SYNAPSE_DB_PASSWORD}"
+    dbname: synapse
+    cp_min: 5
+    cp_max: 10
+
+# --- Login and registration: only through MAS (auth.DOMAIN) -> Authentik; new members only with Authentik invitations ---
+matrix_authentication_service:
+  enabled: true
+  endpoint: "http://mas:8080/"
+  secret: "${MAS_SYNAPSE_SECRET}"
+enable_registration: false
+allow_guest_access: false
+macaroon_secret_key: "${SYNAPSE_MACAROON_SECRET}"
+form_secret: "${SYNAPSE_FORM_SECRET}"
+
+# --- Private server: no federation ---
+federation_domain_whitelist: []
+trusted_key_servers: []
+allow_public_rooms_over_federation: false
+allow_public_rooms_without_auth: false
+serve_server_wellknown: false
+# Room directory: nobody publishes rooms to the public list
+room_list_publication_rules:
+  - action: deny
+
+# --- Privacy ---
+encryption_enabled_by_default_for_room_type: all
+# People search: only users who share a room or space
+user_directory:
+  enabled: true
+  search_all_users: false
+  prefer_local_users: true
+require_auth_for_profile_requests: true
+limit_profile_requests_to_users_who_share_rooms: false
+# The server does not open links from messages (previews off)
+url_preview_enabled: false
+# Push via Apple/Google: no message text, only "new message"
+push:
+  include_content: false
+  group_unread_count_by_room: false
+
+# --- Files ---
+max_upload_size: "${MAX_UPLOAD_MB}M"
+${MEDIA_RETENTION_BLOCK}
+dynamic_thumbnails: false
+enable_media_repo: true
+
+# --- Element Call (MatrixRTC) ---
+experimental_features:
+  # room summary (call invitations), sync with state (Element X)
+  msc3266_enabled: true
+  msc4222_enabled: true
+  # Sign-in on a new device with a QR code (Element X "Link new device"): rendezvous channels on Synapse.
+  # MSC4108 is the 2024 version, MSC4388 the new one. open: a channel may also be created by a device that is not
+  # signed in yet (it shows the QR). The channel is short-lived and encrypted between devices; login is still confirmed in MAS.
+  msc4108_enabled: true
+  msc4388_mode: open
+  # MSC4143: call server via /_matrix/client/unstable/org.matrix.msc4143/rtc/transports (older clients);
+  # /_matrix/client/v1/rtc/transports is always served. New Element Desktop/Web/X look for LiveKit here, not in
+  # .well-known: without it — "Server is not configured for Element Call" (MISSING_MATRIX_RTC_TRANSPORT).
+  msc4143_enabled: true
+  # delayed events (MSC4140) are enabled by max_event_delay_duration below
+# call server (same as rtc_foci in .well-known/matrix/client): LiveKit tokens from lk-jwt-service at home
+matrix_rtc:
+  transports:
+    - type: livekit
+      livekit_service_url: "https://rtc.${DOMAIN}/livekit/jwt"
+# delayed events: a participant who vanished from a call is removed automatically
+max_event_delay_duration: 24h
+
+# --- Rate limits (Element Call sends many service events) ---
+rc_message:
+  per_second: 0.5
+  burst_count: 30
+rc_delayed_event_mgmt:
+  per_second: 1
+  burst_count: 20
+
+# Synapse passwords/logins are not used (MAS replaces them)
+password_config:
+  enabled: false

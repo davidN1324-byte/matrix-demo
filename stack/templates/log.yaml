@@ -1,0 +1,23 @@
+# Synapse log: to stdout (docker logs) and to the file /logs/homeserver.log (rotated)
+version: 1
+formatters:
+  precise:
+    format: '%(asctime)s - %(name)s - %(lineno)d - %(levelname)s - %(request)s - %(message)s'
+handlers:
+  console:
+    class: logging.StreamHandler
+    formatter: precise
+  file:
+    class: logging.handlers.RotatingFileHandler
+    formatter: precise
+    filename: /logs/homeserver.log
+    maxBytes: 52428800
+    backupCount: 5
+    encoding: utf8
+loggers:
+  synapse.storage.SQL:
+    level: WARNING
+root:
+  level: INFO
+  handlers: [console, file]
+disable_existing_loggers: false

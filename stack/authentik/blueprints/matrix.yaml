@@ -1,0 +1,563 @@
+# Authentik configuration for Matrix. Applied automatically (worker) on start and when the file changes; re-applying is safe.
+# Do not change in the Authentik panel what is set here: the next apply restores the file's values.
+#
+#   Login (flow matrix-authentication):
+#     username -> has a passkey: only the passkey (fingerprint / face / PIN), no password asked;
+#                 no passkey: password -> authenticator-app code or recovery code; nothing set up — set up now.
+#     A passkey can also be picked right in the username field (browser autofill).
+#   Enrollment (flow matrix-enrollment): invitation only (users.sh invite create):
+#     username, display name, password -> passkey (or authenticator app) -> recovery codes (only without a passkey)
+#     -> straight to the chat https://matrix.DOMAIN/.
+#   User details (flow matrix-user-settings, page /if/user/): name and language, no email.
+#   The "Matrix" application (OIDC) for MAS: auth.DOMAIN/upstream/callback/<MAS_UPSTREAM_ID>.
+# !Env values are passed by docker-compose.yml (x-authentik).
+version: 1
+metadata:
+  name: Matrix - passkey login
+  labels:
+    blueprints.goauthentik.io/description: "Matrix: passkey and second-factor login, invitation-only enrollment, application for MAS"
+entries:
+  # --- Dependencies: default Authentik objects must exist first ---
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Brand }, required: false }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Password change flow }, required: false }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - WebAuthn MFA setup flow }, required: false }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - TOTP MFA setup flow }, required: false }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Static MFA setup flow }, required: false }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Provider authorization flow (implicit consent) }, required: false }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Provider invalidation flow }, required: false }
+
+  # --- Passkey: a real passkey (stored on the device, unlocked with fingerprint/face/PIN) ---
+  # The default WebAuthn setup stage (also shown on the user settings page), just stricter
+  - model: authentik_stages_authenticator_webauthn.authenticatorwebauthnstage
+    identifiers: { name: default-authenticator-webauthn-setup }
+    attrs:
+      user_verification: required
+      resident_key_requirement: required
+      friendly_name: "Passkey: fingerprint, face or PIN (recommended)"
+  # Authenticator app — only if the device cannot use passkeys
+  - model: authentik_stages_authenticator_totp.authenticatortotpstage
+    identifiers: { name: default-authenticator-totp-setup }
+    attrs:
+      friendly_name: "Authenticator app (if the device cannot use passkeys)"
+
+  # --- Login ---
+  - model: authentik_flows.flow
+    id: auth-flow
+    identifiers: { slug: matrix-authentication }
+    attrs:
+      name: Matrix - login
+      title: Welcome back
+      designation: authentication
+      authentication: none
+
+  - model: authentik_stages_password.passwordstage
+    id: auth-password
+    identifiers: { name: matrix-authentication-password }
+    attrs:
+      backends: [authentik.core.auth.InbuiltBackend]
+      configure_flow: !Find [authentik_flows.flow, [slug, default-password-change]]
+      failed_attempts_before_cancel: 5
+      allow_show_password: true
+
+  # Login straight with a passkey (browser autofill in the username field)
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: auth-passkey
+    identifiers: { name: matrix-authentication-passkey }
+    attrs:
+      device_classes: [webauthn]
+      not_configured_action: deny
+      webauthn_user_verification: required
+
+  - model: authentik_stages_identification.identificationstage
+    id: auth-identification
+    identifiers: { name: matrix-authentication-identification }
+    attrs:
+      user_fields: [username]
+      # Password — a separate step, only for users without a passkey (null: no password field on the username page)
+      password_stage: null
+      webauthn_stage: !KeyOf auth-passkey
+      case_insensitive_matching: true
+      pretend_user_exists: true
+      show_matched_user: true
+      enable_remember_me: false
+
+  # Second factor after the password. None yet — set one up now (passkey or authenticator app)
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: auth-mfa
+    identifiers: { name: matrix-authentication-mfa }
+    attrs:
+      device_classes: [webauthn, totp, static]
+      not_configured_action: configure
+      configuration_stages:
+        - !Find [authentik_stages_authenticator_webauthn.authenticatorwebauthnstage, [name, default-authenticator-webauthn-setup]]
+        - !Find [authentik_stages_authenticator_totp.authenticatortotpstage, [name, default-authenticator-totp-setup]]
+      webauthn_user_verification: required
+      last_auth_threshold: seconds=0
+
+  - model: authentik_stages_user_login.userloginstage
+    id: auth-login
+    identifiers: { name: matrix-authentication-login }
+    attrs:
+      session_duration: hours=12
+
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf auth-flow, stage: !KeyOf auth-identification, order: 10 }
+  # Has a passkey -> only the passkey; none -> password (then second factor, order 30)
+  - model: authentik_flows.flowstagebinding
+    id: auth-password-binding
+    identifiers: { target: !KeyOf auth-flow, stage: !KeyOf auth-password, order: 20 }
+    attrs: { evaluate_on_plan: false, re_evaluate_policies: true }
+  - model: authentik_flows.flowstagebinding
+    id: auth-passkey-binding
+    identifiers: { target: !KeyOf auth-flow, stage: !KeyOf auth-passkey, order: 25 }
+    attrs: { evaluate_on_plan: false, re_evaluate_policies: true }
+  - model: authentik_flows.flowstagebinding
+    id: auth-mfa-binding
+    identifiers: { target: !KeyOf auth-flow, stage: !KeyOf auth-mfa, order: 30 }
+    attrs: { re_evaluate_policies: true }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf auth-flow, stage: !KeyOf auth-login, order: 100 }
+
+  # Who is logging in: with a passkey from the username field (auth_webauthn_pwl) — already verified; otherwise —
+  # does the user have a passkey. An unknown name (pretend_user_exists) counts as "no passkey": a password follows, which fails.
+  - model: authentik_policies_expression.expressionpolicy
+    id: auth-no-passkey
+    identifiers: { name: matrix-no-passkey }
+    attrs:
+      expression: |
+        from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+        plan = request.context.get("flow_plan")
+        ctx = plan.context if plan else {}
+        if ctx.get("auth_method") == "auth_webauthn_pwl":
+            return False
+        user = ctx.get("pending_user") or request.user
+        if not user or not getattr(user, "pk", None):
+            return True
+        return not WebAuthnDevice.objects.filter(user=user, confirmed=True).exists()
+  - model: authentik_policies_expression.expressionpolicy
+    id: auth-has-passkey
+    identifiers: { name: matrix-has-passkey }
+    attrs:
+      expression: |
+        from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+        plan = request.context.get("flow_plan")
+        ctx = plan.context if plan else {}
+        if ctx.get("auth_method") == "auth_webauthn_pwl":
+            return False
+        user = ctx.get("pending_user") or request.user
+        if not user or not getattr(user, "pk", None):
+            return False
+        return WebAuthnDevice.objects.filter(user=user, confirmed=True).exists()
+  # Same check as matrix-no-passkey, bound to the second-factor stage
+  - model: authentik_policies_expression.expressionpolicy
+    id: auth-mfa-skip-passkey
+    identifiers: { name: matrix-authentication-mfa-unless-passkey }
+    attrs:
+      expression: |
+        from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+        plan = request.context.get("flow_plan")
+        ctx = plan.context if plan else {}
+        if ctx.get("auth_method") == "auth_webauthn_pwl":
+            return False
+        user = ctx.get("pending_user") or request.user
+        if not user or not getattr(user, "pk", None):
+            return True
+        return not WebAuthnDevice.objects.filter(user=user, confirmed=True).exists()
+  # failure_result: if a policy errors — stricter (password and second factor are asked, passkey login is not offered)
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf auth-password-binding, policy: !KeyOf auth-no-passkey, order: 10 }
+    attrs: { failure_result: true }
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf auth-passkey-binding, policy: !KeyOf auth-has-passkey, order: 10 }
+    attrs: { failure_result: false }
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf auth-mfa-binding, policy: !KeyOf auth-mfa-skip-passkey, order: 10 }
+    attrs: { failure_result: true }
+
+  # Brute force: after a series of failed logins from one IP the login flow is closed for it (reputation recovers over time)
+  # IP only. The username must not be checked here: the policy is bound to the whole flow, and before the username is
+  # entered the visitor is "anonymous" with an empty name — all empty-name records from all IPs would add up, and at -5
+  # login would close for every new device (Authentik: "Not Found")
+  - model: authentik_policies_reputation.reputationpolicy
+    id: auth-reputation
+    identifiers: { name: matrix-authentication-reputation }
+    attrs:
+      check_ip: true
+      check_username: false
+      threshold: -5
+  # The reputation policy "fires" (true) when the score <= threshold, i.e. for a suspicious IP/name.
+  # negate: the flow is available while the score is above the threshold; without negate it is closed for all (Flow not applicable)
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf auth-flow, policy: !KeyOf auth-reputation, order: 0 }
+    attrs: { negate: true }
+
+  # --- Enrollment by invitation only ---
+  - model: authentik_flows.flow
+    id: enroll-flow
+    identifiers: { slug: matrix-enrollment }
+    attrs:
+      name: Matrix - enrollment by invitation
+      title: Join Matrix
+      designation: enrollment
+      authentication: require_unauthenticated
+
+  - model: authentik_stages_invitation.invitationstage
+    id: enroll-invitation
+    identifiers: { name: matrix-enrollment-invitation }
+    attrs:
+      continue_flow_without_invitation: false
+
+  - model: authentik_stages_prompt.prompt
+    id: enroll-field-username
+    identifiers: { name: matrix-enrollment-field-username }
+    attrs:
+      field_key: username
+      label: Username
+      type: username
+      required: true
+      placeholder: e.g. alice
+      sub_text: "Becomes your @name address in Matrix and cannot be changed. Lowercase Latin letters, digits, . _ -"
+      order: 0
+  - model: authentik_stages_prompt.prompt
+    id: enroll-field-name
+    identifiers: { name: matrix-enrollment-field-name }
+    attrs:
+      field_key: name
+      label: Display name
+      type: text
+      required: true
+      placeholder: Alice
+      order: 1
+  - model: authentik_stages_prompt.prompt
+    id: enroll-field-password
+    identifiers: { name: matrix-enrollment-field-password }
+    attrs:
+      field_key: password
+      label: Password
+      type: password
+      required: true
+      placeholder: Password
+      sub_text: "Only needed when a passkey cannot be used. At least 12 characters, not a simple one"
+      order: 2
+  - model: authentik_stages_prompt.prompt
+    id: enroll-field-password-repeat
+    identifiers: { name: matrix-enrollment-field-password-repeat }
+    attrs:
+      field_key: password_repeat
+      label: Repeat password
+      type: password
+      required: true
+      placeholder: Repeat password
+      order: 3
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: enroll-username-policy
+    identifiers: { name: matrix-enrollment-username }
+    attrs:
+      expression: |
+        u = (request.context.get("prompt_data") or {}).get("username") or ""
+        if not regex_match(u, r"^[a-z0-9][a-z0-9._-]{1,31}$"):
+            ak_message("Username: 2–32 characters, lowercase Latin letters, digits and . _ - (starting with a letter or digit)")
+            return False
+        if u.startswith("admin") or u in ("akadmin", "root", "matrix", "support", "system", "notices"):
+            ak_message("This name is reserved, please choose another")
+            return False
+        # The name is taken, including by a deleted member (record users/deleted): an @name address is never reissued —
+        # otherwise a new person would inherit the previous owner's room rights and look like them
+        if ak_user_by(username=u) is not None:
+            ak_message("This name is already taken, please choose another")
+            return False
+        return True
+  - model: authentik_policies_password.passwordpolicy
+    id: enroll-password-policy
+    identifiers: { name: matrix-enrollment-password }
+    attrs:
+      password_field: password
+      check_static_rules: true
+      length_min: 12
+      amount_digits: 0
+      amount_uppercase: 0
+      amount_lowercase: 0
+      amount_symbols: 0
+      check_zxcvbn: true
+      zxcvbn_score_threshold: 3
+      check_have_i_been_pwned: false
+      error_message: The password is too simple or shorter than 12 characters
+
+  - model: authentik_stages_prompt.promptstage
+    id: enroll-prompt
+    identifiers: { name: matrix-enrollment-prompt }
+    attrs:
+      fields:
+        - !KeyOf enroll-field-username
+        - !KeyOf enroll-field-name
+        - !KeyOf enroll-field-password
+        - !KeyOf enroll-field-password-repeat
+      validation_policies:
+        - !KeyOf enroll-username-policy
+        - !KeyOf enroll-password-policy
+
+  - model: authentik_stages_user_write.userwritestage
+    id: enroll-write
+    identifiers: { name: matrix-enrollment-write }
+    attrs:
+      user_creation_mode: always_create
+      create_users_as_inactive: false
+      user_type: internal
+      user_path_template: users/matrix
+
+  - model: authentik_stages_user_login.userloginstage
+    id: enroll-login
+    identifiers: { name: matrix-enrollment-login }
+    attrs:
+      session_duration: hours=12
+
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf enroll-flow, stage: !KeyOf enroll-invitation, order: 10 }
+    attrs: { evaluate_on_plan: true, re_evaluate_policies: true }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf enroll-flow, stage: !KeyOf enroll-prompt, order: 20 }
+  # A single-person invitation (name once-…) is consumed when the account is created, not when the link is opened:
+  # a typo, a restart, a closed tab — the link still works. Deletion is one atomic command: if two people use one
+  # link, only the first gets an account. (Authentik's own single_use deletes the invitation as soon as it is opened.)
+  - model: authentik_policies_expression.expressionpolicy
+    id: enroll-invite-once
+    identifiers: { name: matrix-enrollment-invite-once }
+    attrs:
+      expression: |
+        from authentik.stages.invitation.models import Invitation
+        inv = request.context.get("invitation")
+        if inv is None or not str(inv.name or "").startswith("once-"):
+            return True
+        if Invitation.objects.filter(pk=inv.pk).delete()[0] > 0:
+            return True
+        ak_message("This invitation has already been used. Ask the administrator for a new one.")
+        return False
+  - model: authentik_flows.flowstagebinding
+    id: enroll-write-binding
+    identifiers: { target: !KeyOf enroll-flow, stage: !KeyOf enroll-write, order: 30 }
+    attrs: { evaluate_on_plan: false, re_evaluate_policies: true }
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf enroll-write-binding, policy: !KeyOf enroll-invite-once, order: 0 }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf enroll-flow, stage: !KeyOf enroll-login, order: 40 }
+  # Second factor right away: no devices yet -> choose and set up a passkey or an authenticator app
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf enroll-flow, stage: !KeyOf auth-mfa, order: 50 }
+  # Recovery codes (one-time) — only for those who chose an authenticator app (with a passkey, login is passkey-only:
+  # the fallback is a second passkey on another device)
+  - model: authentik_flows.flowstagebinding
+    id: enroll-static-binding
+    identifiers:
+      target: !KeyOf enroll-flow
+      stage: !Find [authentik_stages_authenticator_static.authenticatorstaticstage, [name, default-authenticator-static-setup]]
+      order: 60
+    attrs: { evaluate_on_plan: false, re_evaluate_policies: true }
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf enroll-static-binding, policy: !KeyOf auth-no-passkey, order: 10 }
+    attrs: { failure_result: true }
+  # Done -> straight to the chat (there "Sign in": the passkey once more — and you are in Matrix)
+  - model: authentik_stages_redirect.redirectstage
+    id: enroll-to-chat
+    identifiers: { name: matrix-enrollment-to-chat }
+    attrs:
+      mode: static
+      target_static: !Format ["https://matrix.%s/", !Env MATRIX_DOMAIN]
+      keep_context: false
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf enroll-flow, stage: !KeyOf enroll-to-chat, order: 70 }
+
+  # --- Application for MAS (OIDC) ---
+  - model: authentik_providers_oauth2.oauth2provider
+    id: mas-provider
+    identifiers: { name: matrix-mas }
+    attrs:
+      client_type: confidential
+      # Authentik 2026.x: an empty list forbids every grant — MAS got invalid_request
+      grant_types: [authorization_code, refresh_token]
+      client_id: !Env MAS_UPSTREAM_CLIENT_ID
+      client_secret: !Env MAS_UPSTREAM_CLIENT_SECRET
+      redirect_uris:
+        - matching_mode: strict
+          url: !Format ["https://auth.%s/upstream/callback/%s", !Env MATRIX_DOMAIN, !Env MAS_UPSTREAM_ID]
+      authentication_flow: !KeyOf auth-flow
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+      sub_mode: hashed_user_id
+      issuer_mode: per_provider
+      include_claims_in_id_token: true
+
+  - model: authentik_core.application
+    id: matrix-app
+    identifiers: { slug: matrix }
+    attrs:
+      name: Matrix
+      provider: !KeyOf mas-provider
+      meta_launch_url: !Format ["https://matrix.%s/", !Env MATRIX_DOMAIN]
+      meta_description: Messenger
+      policy_engine_mode: all
+
+  # The Authentik service administrator (akadmin) cannot log in to Matrix
+  - model: authentik_policies_expression.expressionpolicy
+    id: matrix-app-not-akadmin
+    identifiers: { name: matrix-app-not-akadmin }
+    attrs:
+      expression: |
+        return request.user.username != "akadmin"
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf matrix-app, policy: !KeyOf matrix-app-not-akadmin, order: 0 }
+
+  # --- Second factor again (footer link "Another sign-in method") ---
+  # Authentik cannot undo the "passkey / app" choice: the chosen setup is inserted into the flow at once. The link
+  # cancels what was started (/flows/-/cancel/) and opens this flow: the same choice, recovery codes (only without a
+  # passkey), then the chat. Logged-in users only; otherwise Authentik sends to login (denied_action: continue).
+  # If a second factor already exists, the first step just asks for it — nothing changes.
+  - model: authentik_flows.flow
+    id: mfa-again-flow
+    identifiers: { slug: matrix-second-factor }
+    attrs:
+      name: Matrix - second factor again
+      title: Second factor
+      designation: stage_configuration
+      authentication: require_authenticated
+      denied_action: continue
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf mfa-again-flow, stage: !KeyOf auth-mfa, order: 10 }
+  - model: authentik_flows.flowstagebinding
+    id: mfa-again-static-binding
+    identifiers:
+      target: !KeyOf mfa-again-flow
+      stage: !Find [authentik_stages_authenticator_static.authenticatorstaticstage, [name, default-authenticator-static-setup]]
+      order: 20
+    attrs: { evaluate_on_plan: false, re_evaluate_policies: true }
+  - model: authentik_policies.policybinding
+    identifiers: { target: !KeyOf mfa-again-static-binding, policy: !KeyOf auth-no-passkey, order: 10 }
+    attrs: { failure_result: true }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf mfa-again-flow, stage: !KeyOf enroll-to-chat, order: 30 }
+
+  # --- "Update details" in /if/user/ (name and language): no email ---
+  # In the default flow default-user-settings-flow email is required but cannot be changed (Authentik default):
+  # without email even the language cannot be saved. The default flow is not edited — an Authentik update would restore it.
+  # There is no email field here: an existing email stays as is. Nobody can change the username (the Matrix @name depends
+  # on it: MAS links the login to the account by name — on_conflict: set); the display name can be changed.
+  - model: authentik_flows.flow
+    id: settings-flow
+    identifiers: { slug: matrix-user-settings }
+    attrs:
+      name: Matrix - user details
+      title: Update your info
+      designation: stage_configuration
+      authentication: require_authenticated
+  - model: authentik_stages_prompt.prompt
+    id: settings-field-username
+    identifiers: { name: matrix-user-settings-field-username }
+    attrs:
+      field_key: username
+      label: Username
+      type: username
+      required: true
+      placeholder: Username
+      placeholder_expression: false
+      initial_value: |
+        try:
+            return user.username
+        except:
+            return ''
+      initial_value_expression: true
+      order: 200
+  - model: authentik_stages_prompt.prompt
+    id: settings-field-name
+    identifiers: { name: matrix-user-settings-field-name }
+    attrs:
+      field_key: name
+      label: Name
+      type: text
+      required: true
+      placeholder: Name
+      placeholder_expression: false
+      initial_value: |
+        try:
+            return user.name
+        except:
+            return ''
+      initial_value_expression: true
+      order: 201
+  - model: authentik_stages_prompt.prompt
+    id: settings-field-locale
+    identifiers: { name: matrix-user-settings-field-locale }
+    attrs:
+      field_key: attributes.settings.locale
+      label: Locale
+      type: ak-locale
+      required: true
+      placeholder: Locale
+      placeholder_expression: false
+      initial_value: |
+        try:
+            return user.attributes.get("settings", {}).get("locale", "")
+        except:
+            return ''
+      initial_value_expression: true
+      order: 203
+  - model: authentik_policies_expression.expressionpolicy
+    id: settings-policy
+    identifiers: { name: matrix-user-settings-authorization }
+    attrs:
+      # No request.http_request.tenant: Authentik 2026.11 has none ('ASGIRequest' object has no attribute 'tenant').
+      # The display name may change; the username never does: it is the Matrix address (@username:DOMAIN)
+      expression: |
+        prompt_data = request.context.get("prompt_data") or {}
+        if prompt_data.get("username", request.user.username) != request.user.username:
+            ak_message("Username cannot be changed.")
+            return False
+        return True
+  - model: authentik_stages_prompt.promptstage
+    id: settings-prompt
+    identifiers: { name: matrix-user-settings }
+    attrs:
+      fields:
+        - !KeyOf settings-field-username
+        - !KeyOf settings-field-name
+        - !KeyOf settings-field-locale
+      validation_policies:
+        - !KeyOf settings-policy
+  - model: authentik_stages_user_write.userwritestage
+    id: settings-write
+    identifiers: { name: matrix-user-settings-write }
+    attrs:
+      user_creation_mode: never_create
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf settings-flow, stage: !KeyOf settings-prompt, order: 20 }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { target: !KeyOf settings-flow, stage: !KeyOf settings-write, order: 100 }
+
+  # --- Default brand: our login flow, user details, title ---
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs:
+      branding_title: Matrix
+      flow_authentication: !KeyOf auth-flow
+      flow_user_settings: !KeyOf settings-flow
+      # The id.<DOMAIN>/if/user/ page for members: only the Matrix tile and "Settings" (passkeys, password, sessions).
+      # Search, notifications, the API request drawer and application editing (superuser only anyway) are hidden
+      attributes:
+        settings:
+          navbar: { userDisplay: name }
+          enabledFeatures:
+            search: false
+            notificationDrawer: false
+            apiDrawer: false
+            applicationEdit: false
+            settings: true

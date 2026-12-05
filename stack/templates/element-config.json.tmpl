@@ -1,0 +1,59 @@
+{
+  "default_server_config": {
+    "m.homeserver": {
+      "base_url": "https://matrix.${DOMAIN}",
+      "server_name": "${DOMAIN}"
+    }
+  },
+  "disable_custom_urls": true,
+  "disable_guests": true,
+  "disable_login_language_selector": false,
+  "disable_3pid_login": true,
+  "brand": "Matrix",
+  "default_country_code": "US",
+  "default_theme": "dark",
+  "branding": {
+    "logo_link_url": "https://matrix.${DOMAIN}",
+    "auth_footer_links": []
+  },
+  "show_labs_settings": false,
+  "permalink_prefix": "https://matrix.${DOMAIN}",
+  "room_directory": {
+    "servers": ["${DOMAIN}"]
+  },
+  "integrations_ui_url": "",
+  "integrations_rest_url": "",
+  "integrations_widgets_urls": [],
+  "bug_report_endpoint_url": "",
+  "uisi_autorageshake_app": "",
+  "privacy_policy_url": "",
+  "posthog": null,
+  "map_style_url": "",
+  "setting_defaults": {
+    "UIFeature.feedback": false,
+    "UIFeature.registration": false,
+    "UIFeature.passwordReset": false,
+    "UIFeature.deactivate": false,
+    "UIFeature.identityServer": false,
+    "UIFeature.thirdPartyId": false,
+    "UIFeature.shareSocial": false,
+    "UIFeature.voip": true,
+    "UIFeature.widgets": true,
+    "feature_group_calls": true,
+    "urlPreviewsEnabled": false,
+    "urlPreviewsEnabled_e2ee": false
+  },
+  "features": {
+    "feature_group_calls": true,
+    "feature_video_rooms": true,
+    "feature_element_call_video_rooms": true
+  },
+  "element_call": {
+    "use_exclusively": true,
+    "participant_limit": 10,
+    "brand": "Element Call"
+  },
+  "jitsi": {
+    "preferred_domain": ""
+  }
+}

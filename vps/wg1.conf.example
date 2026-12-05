@@ -1,0 +1,14 @@
+# WireGuard wg1 on the VPS — a tunnel ONLY for the matrix stack (separate from any other tunnel, e.g. wg0).
+# Created by matrix-vps-install.sh: /etc/wireguard/wg1.conf (600). The home key is added with: sudo matrix-keys home-peer <key>
+# Start: systemctl enable --now wg-quick@wg1
+
+[Interface]
+Address    = 10.9.0.1/24
+ListenPort = 51821
+# Content of /etc/wireguard/matrix-vps.key
+PrivateKey = <VPS_PRIVATE_KEY>
+
+# The home [Peer] is added by matrix-keys home-peer:
+# [Peer]
+# PublicKey  = <HOME_PUBLIC_KEY>
+# AllowedIPs = 10.9.0.2/32

@@ -1,0 +1,30 @@
+# LiveKit on the VPS. Installed by matrix-vps-install.sh -> /etc/systemd/system/livekit.service
+[Unit]
+Description=LiveKit SFU (Matrix calls / Element Call)
+After=network-online.target wg-quick@wg1.service
+Wants=network-online.target
+
+[Service]
+User=livekit
+Group=livekit
+ExecStart=/opt/livekit/livekit-server --config /etc/livekit/livekit.yaml
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

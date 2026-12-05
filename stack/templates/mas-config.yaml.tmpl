@@ -1,0 +1,122 @@
+# Matrix Authentication Service. GENERATED AUTOMATICALLY: render/render.sh from stack/templates/mas-config.yaml.tmpl.
+# Do not edit $DATA_ROOT/config/mas/config.yaml — changes would be lost.
+
+http:
+  public_base: "https://auth.${DOMAIN}/"
+  issuer: "https://auth.${DOMAIN}/"
+  # X-Forwarded-For is accepted from Caddy (Docker private addresses: frontend and backend networks)
+  trusted_proxies: ["172.16.0.0/12"]
+  listeners:
+    - name: web
+      resources:
+        - name: discovery
+        - name: human
+        - name: oauth
+        - name: compat
+        - name: graphql
+        - name: assets
+        # admin API: closed from outside in Caddy, available to users.sh inside Docker (mas:8080)
+        - name: adminapi
+      binds:
+        - address: "[::]:8080"
+    - name: internal
+      resources:
+        - name: health
+      binds:
+        - address: "[::]:8081"
+
+database:
+  uri: "postgresql://mas:${MAS_DB_PASSWORD}@db/mas"
+
+matrix:
+  kind: synapse
+  homeserver: "${DOMAIN}"
+  secret: "${MAS_SYNAPSE_SECRET}"
+  endpoint: "http://synapse:8008/"
+
+secrets:
+  encryption: "${MAS_ENCRYPTION_SECRET}"
+  # rsa.pem and ec.pem are created by init.sh in $DATA_ROOT/secrets/mas-keys, render.sh copies them here
+  keys_dir: /config/keys
+
+# MAS's own passwords (argon2id). LOGIN_MODE=passkey (normal mode): off — login only through Authentik
+# (passkey or password + second factor). LOGIN_MODE=both: both ways work while members are being migrated.
+passwords:
+  enabled: ${MAS_PASSWORDS_ENABLED}
+  minimum_complexity: 3
+  schemes:
+    - version: 1
+      algorithm: argon2id
+
+account:
+  # Registration in MAS is closed: new members only with an Authentik invitation (users.sh invite create).
+  # The Matrix account is created on the first login through Authentik
+  password_registration_enabled: false
+  password_registration_email_required: false
+  email_change_allowed: false
+  displayname_change_allowed: true
+  # The password is changed in Authentik (https://id.DOMAIN/if/user/)
+  password_change_allowed: ${MAS_PASSWORDS_ENABLED}
+  # No email: a lost login is restored by the administrator (users.sh user reset)
+  password_recovery_enabled: false
+  # Only the administrator can delete an account (accidental deletion = lost history)
+  account_deactivation_allowed: false
+  login_with_email_allowed: false
+
+# Login through Authentik (id.DOMAIN). MAS reaches it by its public name through Caddy (alias in the backend network),
+# so production Let's Encrypt certificates are required: with staging, MAS does not trust Authentik.
+# The only login method (LOGIN_MODE=passkey) -> MAS redirects straight to the Authentik page.
+upstream_oauth2:
+  providers:
+    - id: ${MAS_UPSTREAM_ID}
+      human_name: "Sign in with a passkey"
+      issuer: "https://id.${DOMAIN}/application/o/matrix/"
+      client_id: "${MAS_UPSTREAM_CLIENT_ID}"
+      client_secret: "${MAS_UPSTREAM_CLIENT_SECRET}"
+      token_endpoint_auth_method: client_secret_basic
+      scope: "openid profile"
+      pkce_method: always
+      # Authentik does not silently reuse a session older than 60 s: the login is confirmed with a key / password again.
+      # Not prompt=login: without a session Authentik then asks to log in twice in a row.
+      # Plain value, no template: MAS does not expand templates here, and Authentik answered invalid_request.
+      additional_authorization_parameters:
+        max_age: "60"
+      claims_imports:
+        skip_confirmation: true
+        localpart:
+          action: require
+          template: "{{ user.preferred_username }}"
+          # An existing Matrix account (from before Authentik) is linked to the Authentik account with the same
+          # name, only if it has no link yet. Hence, before sending invitations: users.sh migrate.
+          # Deleted users are safe: their names stay reserved in Authentik (users.sh user delete, bot/adminbot/names.py)
+          on_conflict: set
+        displayname:
+          action: force
+          template: "{{ user.name }}"
+        email:
+          action: ignore
+        account_name:
+          template: "@{{ user.preferred_username }}"
+
+# No emails are sent
+email:
+  transport: blackhole
+
+clients:
+  # Client for the admin API (users.sh: finding and deactivating members, migrate): client_credentials
+  - client_id: "${MAS_ADMIN_CLIENT_ID}"
+    client_auth_method: client_secret_basic
+    client_secret: "${MAS_ADMIN_CLIENT_SECRET}"
+
+policy:
+  data:
+    admin_clients: ["${MAS_ADMIN_CLIENT_ID}"]
+    admin_users: ["${ADMIN_USER}"]
+
+experimental:
+  # A session idle for 90 days ends (lost phone, forgotten browser)
+  inactive_session_expiration:
+    ttl: 7776000
+    expire_compat_sessions: false
+    expire_oauth_sessions: true
+    expire_user_sessions: true

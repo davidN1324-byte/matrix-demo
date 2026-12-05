@@ -1,0 +1,214 @@
+# Caddy for the matrix stack. No ports exposed to the outside:
+#   :8443 — all public HTTPS: VPS (nginx stream, SNI) -> wg1 -> wireguard container -> here.
+#           The real client IP arrives via PROXY protocol, accepted only from the wireguard container.
+#   :443  — the same sites for the stack's containers (aliases in docker-compose.yml): lk-jwt -> DOMAIN, matrix.
+#   :8088 — admin panel, published only on the host's 127.0.0.1.
+# Certificates: Let's Encrypt via DNS-01 (Cloudflare, token stays at home). No self-signed certificates.
+{
+	admin off
+	skip_install_trust
+	acme_ca {$ACME_CA}
+
+	# HTTP/3 (UDP) is off: the tunnel and nginx on the VPS carry TCP only
+	servers :443 {
+		protocols h1 h2
+	}
+
+	servers :8443 {
+		protocols h1 h2
+		listener_wrappers {
+			proxy_protocol {
+				allow 172.31.0.11/32
+			}
+			tls
+		}
+	}
+}
+
+(dns) {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+}
+
+(log) {
+	log {
+		output file /logs/access.log {
+			roll_size 50MiB
+			roll_keep 5
+		}
+		format json
+	}
+}
+
+(headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+}
+
+# Only for the stack's containers (lk-jwt-service checks call participants via Synapse openid);
+# from outside such requests get 404, there is no federation.
+# 172.31.0.11 (wireguard) is the VPS: a connection without a PROXY header would arrive from it, so it is not "internal".
+(internal_only) {
+	@internal {
+		remote_ip 172.31.0.0/24
+		not remote_ip 172.31.0.11/32
+	}
+}
+
+# --- DOMAIN: only .well-known (clients discover the server, login and calls) ---
+{$DOMAIN}, {$DOMAIN}:8443 {
+	import dns
+	import log
+	import headers
+	import internal_only
+
+	handle /.well-known/matrix/client {
+		header Access-Control-Allow-Origin "*"
+		header Content-Type application/json
+		respond `{"m.homeserver":{"base_url":"https://matrix.{$DOMAIN}"},"org.matrix.msc2965.authentication":{"issuer":"https://auth.{$DOMAIN}/","account":"https://auth.{$DOMAIN}/account"},"org.matrix.msc4143.rtc_foci":[{"type":"livekit","livekit_service_url":"https://rtc.{$DOMAIN}/livekit/jwt"}]}` 200
+	}
+	handle /.well-known/matrix/server {
+		route {
+			header Content-Type application/json
+			respond @internal `{"m.server":"matrix.{$DOMAIN}:443"}` 200
+			respond 404
+		}
+	}
+	handle {
+		redir https://matrix.{$DOMAIN}/ 302
+	}
+}
+
+# --- matrix.DOMAIN: Element Web (the address for people) + Synapse (/_matrix, /_synapse/client) + MAS compat login paths ---
+matrix.{$DOMAIN}, matrix.{$DOMAIN}:8443 {
+	import dns
+	import log
+	import headers
+	import internal_only
+	header X-Frame-Options SAMEORIGIN
+
+	# Login/logout/token refresh of legacy clients is handled by MAS
+	@compat path_regexp ^/_matrix/client/(r0|v3|unstable)/(login|logout|refresh)
+	handle @compat {
+		reverse_proxy mas:8080
+	}
+	# Synapse admin API and MAS internal paths are closed from outside (panel: 127.0.0.1:8088)
+	@closed path /_synapse/admin/* /_synapse/mas/*
+	handle @closed {
+		respond 404
+	}
+	# No federation. openid/userinfo is needed only by lk-jwt-service from inside
+	@federation path /_matrix/federation/* /_matrix/key/*
+	handle @federation {
+		route {
+			reverse_proxy @internal synapse:8008
+			respond 404
+		}
+	}
+	handle /.well-known/matrix/client {
+		header Access-Control-Allow-Origin "*"
+		header Content-Type application/json
+		respond `{"m.homeserver":{"base_url":"https://matrix.{$DOMAIN}"},"org.matrix.msc2965.authentication":{"issuer":"https://auth.{$DOMAIN}/","account":"https://auth.{$DOMAIN}/account"},"org.matrix.msc4143.rtc_foci":[{"type":"livekit","livekit_service_url":"https://rtc.{$DOMAIN}/livekit/jwt"}]}` 200
+	}
+	@client path /_matrix/* /_synapse/client/*
+	handle @client {
+		reverse_proxy synapse:8008
+	}
+	# Element Web: config.json is written by render (stack/templates/element-config.json.tmpl)
+	@config path /config.json /config.*.json
+	handle @config {
+		header Cache-Control no-cache
+		rewrite * /config.json
+		root * /srv/element
+		file_server
+	}
+	handle {
+		reverse_proxy element-web:8080
+	}
+}
+
+# --- auth.DOMAIN: MAS (login pages, session management) ---
+auth.{$DOMAIN}, auth.{$DOMAIN}:8443 {
+	import dns
+	import log
+	import headers
+	# MAS admin API — only from inside Docker (mas:8080)
+	handle /api/admin/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy mas:8080
+	}
+}
+
+# --- id.DOMAIN: Authentik (passkey login, second factor, invitations) ---
+# Caddy has the alias id.DOMAIN in the backend network: MAS checks logins at the same address as the browser.
+id.{$DOMAIN}, id.{$DOMAIN}:8443 {
+	import dns
+	import log
+	import headers
+	# Token API — only from inside Docker: users.sh talks to authentik-server:9000 directly.
+	# Any Authorization header is blocked (Authentik accepts both "bearer" and "BEARER").
+	# Authentik pages use the session cookie, so they are not affected
+	@apitoken {
+		path /api/*
+		header Authorization *
+	}
+	handle @apitoken {
+		respond 403
+	}
+	handle {
+		reverse_proxy authentik-server:9000
+	}
+}
+
+# --- chat.DOMAIN: short alias for the web client -> matrix.DOMAIN ---
+chat.{$DOMAIN}, chat.{$DOMAIN}:8443 {
+	import dns
+	import log
+	import headers
+	redir https://matrix.{$DOMAIN}{uri} 302
+}
+
+# --- rtc.DOMAIN: calls. Tokens (lk-jwt-service, at home) and LiveKit signalling (VPS, via wg1) ---
+rtc.{$DOMAIN}, rtc.{$DOMAIN}:8443 {
+	import dns
+	import log
+	import headers
+	handle_path /livekit/jwt/* {
+		# Do not offer apps to delegate the "left the call" event to the service: without an application service Synapse
+		# answers it with 401, and the app falls back to a 1-hour timer instead of 18 s — a vanished participant "hangs" in
+		# the call (docs/ops/calls.md). 404 tells the app the feature is absent; CORS lets it read the response
+		handle /delegate_delayed_leave {
+			header Access-Control-Allow-Origin *
+			respond 404
+		}
+		handle {
+			reverse_proxy lk-jwt-service:8080
+		}
+	}
+	handle_path /livekit/sfu/* {
+		reverse_proxy wireguard:7880
+	}
+	handle {
+		respond 404
+	}
+}
+
+# --- Admin panel: http://127.0.0.1:8088 (only from this PC), profile admin ---
+:8088 {
+	@panel path /_synapse/admin/* /_matrix/*
+	handle @panel {
+		reverse_proxy synapse:8008
+	}
+	handle {
+		reverse_proxy synapse-admin:80
+	}
+}
