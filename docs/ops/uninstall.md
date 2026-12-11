@@ -23,7 +23,7 @@ Linux: also `matrix-stack.service`, `/etc/matrix-stack.conf` and the `/mnt/matri
 Windows, then **[PC, PowerShell]**:
 ```powershell
 .\stop.ps1                    # detach the disk, remove %ProgramData%\matrix-run
-wsl --unregister matrix       # optional: the matrix distro with all its content
+# keep the shared selfhosted distro (other projects use it); remove the mx function from ~/.bashrc
 ```
 
 ## 2. VPS
