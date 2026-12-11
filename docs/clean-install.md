@@ -22,7 +22,7 @@ Placeholders used below — replace them with your own values:
 | Label | What to open |
 | --- | --- |
 | **[Windows]** | PowerShell **as administrator** (Start -> PowerShell -> right click -> "Run as administrator") |
-| **[WSL matrix]** | in PowerShell: `wsl -d matrix -u root` — Linux commands as root from here |
+| **[Home]** | in PowerShell: `wsl -d selfhosted`, then `mx` — a root shell for Matrix (`DATA_ROOT`, `PROJECT` set, prompt `[matrix]`) |
 | **[VPS]** | `ssh <USER>@203.0.113.10` — commands with `sudo` |
 | **[Cloudflare]** | dash.cloudflare.com -> your domain |
 
@@ -35,16 +35,16 @@ Placeholders used below — replace them with your own values:
 | 3 | WSL distro `matrix` and Docker Desktop | Windows |
 | 4 | `config.ps1`: which disk | Windows |
 | 5 | Attach the `matrix` and `matrix-backup` partitions | Windows |
-| 6 | Only after an earlier attempt: clean up | WSL matrix |
-| 7 | Copy the stack to the partition and create `.env` | WSL matrix |
-| 8 | Home keys: Cloudflare, certificates, WireGuard | WSL matrix |
+| 6 | Only after an earlier attempt: clean up | Home |
+| 7 | Copy the stack to the partition and create `.env` | Home |
+| 8 | Home keys: Cloudflare, certificates, WireGuard | Home |
 | 9 | Install the VPS part and exchange keys | Windows -> VPS |
-| 10 | VPS key — home | WSL matrix |
+| 10 | VPS key — home | Home |
 | 11 | First start | Windows |
-| 12 | Check | WSL matrix + VPS |
-| 13 | Production certificates | WSL matrix + Windows |
+| 12 | Check | Home + VPS |
+| 13 | Production certificates | Home + Windows |
 | 14 | Administrator login (passkey), first invitation | browser / phone |
-| 15 | Backup (recommended) | WSL matrix + Windows |
+| 15 | Backup (recommended) | Home + Windows |
 
 Before you start you need: a domain on Cloudflare, a VPS with a public IPv4 (Debian/Ubuntu, amd64), and a disk at home
 with two empty **ext4 partitions labelled `matrix` and `matrix-backup`** — see [windows/install.md](windows/install.md).
@@ -85,32 +85,23 @@ nslookup matrix.example.com 1.1.1.1     # Address: 203.0.113.10 (the same for al
 
 When you update the project later, replace the folder content, except your own `host\windows\config.ps1`.
 
-## Step 3. WSL distro `matrix` and Docker Desktop — [Windows]
+## Step 3. Shared WSL distro `selfhosted` and the `mx` function — [Windows]
 
-**3.1. Check whether it already exists:**
-```powershell
-wsl -l -v
-```
-A line `matrix` with `VERSION 2` — go to 3.3. Otherwise — 3.2.
+One distro for all self-hosted projects: [windows/selfhosted-distro.md](windows/selfhosted-distro.md).
 
-**3.2. Create it:**
-```powershell
-wsl --update
-wsl --install -d Debian --name matrix     # asks for a user name and password — anything you like
-```
+**3.1. Check whether it already exists:** `wsl -l -v` — a line `selfhosted` with `VERSION 2` (created for another
+project) — go to 3.3. Otherwise — 3.2.
 
-**3.3. Docker Desktop:** Settings -> Resources -> **WSL integration** -> enable `matrix` -> **Apply & restart**.
+**3.2. Create it:** [selfhosted-distro.md](windows/selfhosted-distro.md), steps 1–3.
 
-**3.4. Tools in the distro:**
-```powershell
-wsl -d matrix -u root -e bash -c "apt update && apt install -y curl openssl jq rsync ca-certificates"
-```
+**3.3. The `mx` function:** [selfhosted-distro.md](windows/selfhosted-distro.md), step 4.
 
 **You should see:**
 ```powershell
-wsl -d matrix -u root -e docker ps      # a table (maybe empty), no "command not found"
+wsl -d selfhosted -u root -e docker ps      # a table (maybe empty), no "command not found"
 ```
-**If not:** enable `matrix` in WSL integration again (Docker Desktop updates sometimes clear the checkbox).
+**If not:** enable `selfhosted` in WSL integration again (Docker Desktop updates sometimes clear the checkbox).
+In `wsl -d selfhosted`: `type mx` prints the function.
 
 ## Step 4. `config.ps1`: which disk — [Windows]
 
@@ -136,13 +127,13 @@ cd <PROJECT>\host\windows
 ```
 If PowerShell refuses to run scripts: `Set-ExecutionPolicy -Scope Process Bypass`, then again.
 
-**You should see:** `Disk attached: /mnt/wsl/matrix`. Check in **[WSL matrix]**:
+**You should see:** `Disk attached: /mnt/wsl/matrix`. Check in **[Home]**:
 ```bash
 lsblk -f | grep matrix                    # labels matrix and matrix-backup are there
 mountpoint /mnt/wsl/matrix                # /mnt/wsl/matrix is a mountpoint
 ```
 
-## Step 6. Only after an earlier attempt — [WSL matrix]
+## Step 6. Only after an earlier attempt — [Home]
 
 If the partition is not empty (`ls /mnt/wsl/matrix` shows more than `lost+found`), an earlier attempt left an old
 `.env` and a database with other passwords, and Synapse will not start ("password authentication failed").
@@ -155,13 +146,10 @@ umount /mnt/import
 ```
 **You should see:** `ls -A /mnt/wsl/matrix` -> only `lost+found`.
 
-## Step 7. Stack to the partition and `.env` — [WSL matrix]
+## Step 7. Stack to the partition and `.env` — [Home]
 
 ```bash
-# once: data path for all future sessions
-grep -q '^export DATA_ROOT=' /root/.bashrc || echo 'export DATA_ROOT=/mnt/wsl/matrix' >> /root/.bashrc
-export DATA_ROOT=/mnt/wsl/matrix
-
+# inside mx DATA_ROOT=/mnt/wsl/matrix is already set
 # copy stack/ from <PROJECT> to the partition
 mkdir -p /mnt/import && mount -t drvfs 'D:\matrix\matrix-demo' /mnt/import -o ro
 mkdir -p $DATA_ROOT/stack
@@ -173,7 +161,7 @@ bash $DATA_ROOT/stack/scripts/init.sh example.com
 ```
 **You should see:** at the end `Done. Administrator: admin-xxxxxx`. Write the administrator name down.
 
-## Step 8. Home keys — [WSL matrix]
+## Step 8. Home keys — [Home]
 
 Each `keys.sh set` asks for a value (secrets are not echoed while typing — that is normal; paste: right mouse button).
 ```bash
@@ -217,7 +205,7 @@ If `ufw` was inactive, the installer says so: allow SSH first (`sudo ufw allow O
 
 **You should see:** `sudo matrix-check` — LiveKit and ufw `[ OK ]`; wg1 and "Caddy at home" are still `[FAIL]` — home is not running yet.
 
-## Step 10. VPS key — home — [WSL matrix]
+## Step 10. VPS key — home — [Home]
 
 ```bash
 bash $DATA_ROOT/stack/scripts/keys.sh set WG_VPS_PUBLIC_KEY    # the key from step 9.3
@@ -237,12 +225,12 @@ The first time, images are built — 5–10 minutes. Answer **`y`** to **"Run po
 **You should see:** `post-install.sh` waits for Authentik (first start 2–5 minutes, with progress), applies its
 configuration and prints the **administrator's temporary password** — save it.
 `[FAIL] MAS cannot reach Authentik … Staging certificate?` at this step is expected: login works after step 13.
-If you answered "no": **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/post-install.sh`.
+If you answered "no": **[Home]** `bash $DATA_ROOT/stack/scripts/post-install.sh`.
 
-## Step 12. Check — [WSL matrix] and [VPS]
+## Step 12. Check — [Home] and [VPS]
 
 ```bash
-bash $DATA_ROOT/stack/scripts/check.sh      # [WSL matrix]
+bash $DATA_ROOT/stack/scripts/check.sh      # [Home]
 sudo matrix-check                           # [VPS]
 ```
 **You should see:** no `[FAIL]`. Certificates are marked `[ !! ] STAGING` — expected until step 13.
@@ -251,27 +239,27 @@ sudo matrix-check                           # [VPS]
 
 | `[FAIL]` | What to do |
 | --- | --- |
-| `synapse: restarting` | **[WSL matrix]** `docker logs --tail 20 matrix-synapse-1`. "password authentication failed" — leftovers of an earlier attempt: step 6, then 7–11 |
+| `synapse: restarting` | **[Home]** `docker logs --tail 20 matrix-synapse-1`. "password authentication failed" — leftovers of an earlier attempt: step 6, then 7–11 |
 | `caddy: restarting` | `docker logs --tail 20 matrix-caddy-1`. A Cloudflare/token error — step 8 (`CF_API_TOKEN`), then `.\stop.ps1` and `.\start.ps1` |
 | `wireguard: restarting` / `wg1: no connection` | `docker logs --tail 20 matrix-wireguard-1`. Keys: steps 8–10 (home key on the VPS = `keys.sh vps`, VPS key at home = `matrix-keys show`), panel firewall 51821/udp. After `keys.sh set` — `.\stop.ps1` and `.\start.ps1` |
 | public addresses `HTTP 000` | fix wg1 and caddy first; then DNS (step 1) |
 | `db-init: database authentik not created` | `docker logs matrix-db-init-1`; the postgres password in `.env` is not the database's — step 6 |
 | `authentik-server: … health check fails` | the first start takes up to 5 minutes — repeat `check.sh`; then `docker logs --tail 30 matrix-authentik-server-1` |
 | `https://id.…: HTTP 000` | DNS record `id` (step 1); on the VPS `matrix.conf` has `id.` (`sudo matrix-check`) |
-| `Authentik: Matrix application not configured` | **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/post-install.sh` (applies the configuration again) |
+| `Authentik: Matrix application not configured` | **[Home]** `bash $DATA_ROOT/stack/scripts/post-install.sh` (applies the configuration again) |
 
 `.env` changes (`keys.sh set …`) take effect only after **`.\stop.ps1`, then `.\start.ps1`**.
 
 ## Step 13. Production certificates
 
-**[WSL matrix]**
+**[Home]**
 ```bash
 bash $DATA_ROOT/stack/scripts/keys.sh set ACME_CA    # https://acme-v02.api.letsencrypt.org/directory
 ```
 **[Windows]** `.\stop.ps1`, then `.\start.ps1` (post-install question — `n`).
 
 **You should see:** `check.sh` -> `[ OK ] <name>: Let's Encrypt` for all six names. Calls and login through Authentik
-work only with production certificates. Login check: **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/post-install.sh` ->
+work only with production certificates. Login check: **[Home]** `bash $DATA_ROOT/stack/scripts/post-install.sh` ->
 `[OK] MAS reaches Authentik`.
 
 ## Step 14. Login and the first invitation — [stack/first-setup.md](stack/first-setup.md)
@@ -281,7 +269,7 @@ work only with production certificates. Login check: **[WSL matrix]** `bash $DAT
 2. Authentik asks for a second factor — choose a **passkey** (fingerprint / face / PIN). You return to Element.
 3. `https://id.example.com/if/user/`: change the password, add a second passkey on another device, create recovery
    codes. Save the **recovery key** Element offers.
-4. Invitation for a friend — **[WSL matrix]**:
+4. Invitation for a friend — **[Home]**:
    ```bash
    bash $DATA_ROOT/stack/scripts/users.sh invite create
    ```
@@ -292,12 +280,12 @@ Details on login and passkeys: [stack/passkeys.md](stack/passkeys.md).
 
 ## Step 15. Backup (recommended) — [stack/backup.md](stack/backup.md)
 
-**[WSL matrix]**
+**[Home]**
 ```bash
 bash $DATA_ROOT/stack/scripts/keys.sh set RESTIC_PASSWORD     # make one up and WRITE IT DOWN outside the computer
 bash $DATA_ROOT/stack/scripts/keys.sh set COMPOSE_PROFILES    # backup
 ```
-**[Windows]** `.\stop.ps1`, `.\start.ps1`. Then **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/backup.sh now` -> a snapshot is created.
+**[Windows]** `.\stop.ps1`, `.\start.ps1`. Then **[Home]** `bash $DATA_ROOT/stack/scripts/backup.sh now` -> a snapshot is created.
 
 ---
 
@@ -307,8 +295,8 @@ bash $DATA_ROOT/stack/scripts/keys.sh set COMPOSE_PROFILES    # backup
 | --- | --- |
 | Start | **[Windows]** `<PROJECT>\host\windows\.\start.ps1` |
 | Stop (before shutting down or booting into Linux) | **[Windows]** `.\stop.ps1` |
-| Check | **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/check.sh` |
-| Invite someone | **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/users.sh invite create` |
-| A member lost their phone | **[WSL matrix]** `bash $DATA_ROOT/stack/scripts/users.sh user reset <name>` |
+| Check | **[Home]** `bash $DATA_ROOT/stack/scripts/check.sh` |
+| Invite someone | **[Home]** `bash $DATA_ROOT/stack/scripts/users.sh invite create` |
+| A member lost their phone | **[Home]** `bash $DATA_ROOT/stack/scripts/users.sh user reset <name>` |
 
 Remove everything and start over: [ops/uninstall.md](ops/uninstall.md).
