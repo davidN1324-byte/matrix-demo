@@ -58,7 +58,7 @@ case "${1:-pre}" in
       rm -f "$FLAG"
       log "project updated: post-install.sh"
       DATA_ROOT="$DATA_ROOT" bash "$DATA_ROOT/stack/scripts/post-install.sh" </dev/null \
-        || log "post-install.sh failed: sudo -i, then bash $DATA_ROOT/stack/scripts/post-install.sh"
+        || log "post-install.sh failed: mx post-install (docs/windows/selfhosted-distro.md)"
     fi
     # New image versions — a separate background systemd job: the stack start does not wait for it (DB dump, download, check
     # may take longer than TimeoutStartSec). Log: journalctl -u matrix-image-update
