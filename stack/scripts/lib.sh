@@ -4,7 +4,7 @@ STACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-# Reads .env. DATA_ROOT from the environment (Windows/WSL: export DATA_ROOT=/mnt/wsl/matrix) wins over the .env value.
+# Reads .env. DATA_ROOT from the environment (set by the mx shell function: WSL /mnt/wsl/matrix) wins over the .env value.
 load_env() {
   local override="${DATA_ROOT:-}"
   [ -f "$STACK_DIR/.env" ] || die ".env not found. Run scripts/init.sh"
