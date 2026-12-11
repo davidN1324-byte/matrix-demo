@@ -8,11 +8,11 @@
 #   - Linux: matrix-stack.service, /etc/matrix-stack.conf, /mnt/matrix* lines in /etc/fstab (copy: fstab.matrix-*.bak).
 # Other projects on the same PC (e.g. a Nextcloud stack) are not touched: everything is found by matrix labels and names.
 #
-# [Home], root (Windows: wsl -d matrix -u root; Linux: sudo -i). Take the script from the project folder, not from the disk:
+# [Home], root (inside mx; Windows: in wsl -d selfhosted). Take the script from the project folder, not from the disk:
 #   bash <PROJECT>/host/uninstall-home.sh                 — show what would be removed (changes nothing)
 #   bash <PROJECT>/host/uninstall-home.sh --yes           — remove (asks for confirmation with the word DELETE)
 #   bash <PROJECT>/host/uninstall-home.sh --yes --with-backup
-# Then Windows: PowerShell (admin) .\stop.ps1 (detaches the disk), optionally wsl --unregister matrix.
+# Then Windows: PowerShell (admin) .\stop.ps1 (detaches the disk), the selfhosted distro is shared — keep it.
 # VPS: vps/matrix-vps-uninstall.sh. Details: docs/ops/uninstall.md
 set -euo pipefail
 
@@ -25,7 +25,7 @@ main() {
       *) sed -n '2,17p' "$0"; exit 2 ;;
     esac
   done
-  [ "$(id -u)" = 0 ] || die "run as root (Windows: wsl -d matrix -u root; Linux: sudo -i)"
+  [ "$(id -u)" = 0 ] || die "run as root: inside mx (Windows: in wsl -d selfhosted)"
 
   local WSL=""; grep -qi microsoft /proc/version 2>/dev/null && WSL=1
   local DATA BK
@@ -130,7 +130,7 @@ main() {
   if [ -n "$WSL" ]; then
     echo "Next in PowerShell (admin), folder <PROJECT>\\host\\windows:"
     echo "  .\\stop.ps1                       — detach the disk, remove %ProgramData%\\matrix-run"
-    echo "  wsl --unregister matrix          — optional: delete the matrix distro with all its content"
+    echo "  the selfhosted distro is shared with other projects — keep it; remove the mx function from ~/.bashrc"
   fi
   echo "VPS: bash ~/matrix-vps/matrix-vps-uninstall.sh (docs/ops/uninstall.md)"
 }
