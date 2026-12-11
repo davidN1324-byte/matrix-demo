@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # One-time preparation: .env with passwords and keys (Authentik too), disk marker, folders, Synapse and MAS signing keys.
 # Run as root with the disk mounted ([Home]): bash $DATA_ROOT/stack/scripts/init.sh <DOMAIN>
-# $DATA_ROOT: Windows (WSL) /mnt/wsl/matrix, Linux /mnt/matrix — export DATA_ROOT=… before running.
+# $DATA_ROOT: Windows (WSL) /mnt/wsl/matrix, Linux /mnt/matrix — set by the mx shell.
 # Safe to run again: never overwrites anything that exists.
 set -euo pipefail
 # shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
-[ "$(id -u)" = 0 ] || die "Run as root: Windows — wsl -d matrix -u root, Linux — sudo -i; then export DATA_ROOT=… and bash $0"
+[ "$(id -u)" = 0 ] || die "Run as root inside mx (Windows: in wsl -d selfhosted), then bash $0"
 command -v openssl >/dev/null || die "openssl is required (apt install openssl)"
 
 rand() { openssl rand -hex "${1:-24}"; }
@@ -42,7 +42,7 @@ grep -q '^ADMIN_USER=$' .env && sed -i "s|^ADMIN_USER=.*|ADMIN_USER=admin-$(rand
 
 load_env
 [ -z "${SUDO_USER:-}" ] || mountpoint -q "$DATA_ROOT" \
-  || die "$DATA_ROOT is not a mount point. sudo loses DATA_ROOT: log in as root (Windows: wsl -d matrix -u root), export DATA_ROOT=/mnt/wsl/matrix, then bash $0"
+  || die "$DATA_ROOT is not a mount point. sudo drops DATA_ROOT: run it inside mx or sudo DATA_ROOT=/mnt/wsl/matrix bash $0"
 mountpoint -q "$DATA_ROOT" || die "$DATA_ROOT is not a mount point. Mount the disk first (the partition labelled matrix)."
 [[ "$ADMIN_USER" =~ ^[a-z0-9._=-]+$ ]] || die "ADMIN_USER: only lowercase Latin letters, digits and . _ = -"
 
