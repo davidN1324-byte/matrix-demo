@@ -6,6 +6,20 @@ Every change that matters for an installed system gets an entry here and a new d
 (format `YYYY.MM.DD-N`). `sync.sh` shows the entries between your installed version and the new one, so each entry
 ends with **What to do** — the manual steps, if any.
 
+## 2026.12.11-1
+
+**One shared WSL distro, `selfhosted`, for all self-hosted projects** instead of a distro per project. It mirrors the
+Debian side: your user (uid 1000) in group `selfhosted` (GID 2001); updates, isolation and Docker integration are done
+once. [windows/selfhosted-distro.md](windows/selfhosted-distro.md) replaces `windows/wsl-distro.md`.
+**[Home] is now the `mx` function** in your `~/.bashrc` (Debian and WSL alike): `mx` opens a root shell with
+`DATA_ROOT` and `PROJECT`, `mx <script> [args]` runs one script. No global `export DATA_ROOT` in `/root/.bashrc`.
+`config.ps1`: `$StackDistro = 'selfhosted'`. The admin bot's "On the server" hint says `wsl -d selfhosted, then mx`.
+
+**What to do:** Windows — create `selfhosted` if missing and add `mx` (selfhosted-distro.md); set
+`$StackDistro = 'selfhosted'` in your own `config.ps1`; Docker Desktop WSL integration: `selfhosted` on, `matrix` off;
+`.\stop.ps1`, `.\start.ps1` (rebuilds the bot), `mx check`; then `wsl --unregister matrix`.
+Linux — add `mx`, remove the `export DATA_ROOT`/`PROJECT` lines from `/root/.bashrc`, restart `matrix-stack`.
+
 ## 2026.12.05-1
 
 **Image updates report their result on Windows too.** Updated, not done, rolled back — the same for the Linux service
