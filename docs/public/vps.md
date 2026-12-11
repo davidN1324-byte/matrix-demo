@@ -62,7 +62,7 @@ sudo ufw allow OpenSSH && sudo ufw enable
 
 **Hosting panel firewall** (if enabled, inbound): add `443/tcp`, `51821/udp`, `7881/tcp`, `7882/udp`, `3478/udp`.
 
-Keys (after the home part is prepared, [clean-install, step 8](../clean-install.md#step-8-home-keys--wsl-matrix)):
+Keys (after the home part is prepared, [clean-install, step 8](../clean-install.md#step-8-home-keys--home)):
 ```bash
 sudo matrix-keys show                          # VPS public key for WG_VPS_PUBLIC_KEY, WG_ENDPOINT
 sudo matrix-keys home-peer <home key>          # at home: keys.sh wireguard
