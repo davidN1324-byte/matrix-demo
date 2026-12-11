@@ -145,7 +145,7 @@ The full step-by-step guide, with what you should see after each step and what t
 
 | Topic | Files |
 | --- | --- |
-| Installation | [clean-install.md](docs/clean-install.md) · [windows/](docs/windows/install.md) ([WSL distro](docs/windows/wsl-distro.md), [every day](docs/windows/daily.md), [isolation](docs/windows/isolation.md)) · [linux/](docs/linux/install.md) |
+| Installation | [clean-install.md](docs/clean-install.md) · [windows/](docs/windows/install.md) ([shared WSL distro](docs/windows/selfhosted-distro.md), [every day](docs/windows/daily.md), [isolation](docs/windows/isolation.md)) · [linux/](docs/linux/install.md) |
 | Public side | [DNS](docs/public/dns.md) · [VPS](docs/public/vps.md) · [WireGuard](docs/public/wireguard.md) · [certificates](docs/public/certificates.md) |
 | Stack | [first setup](docs/stack/first-setup.md) · [members](docs/stack/users.md) · [passkeys](docs/stack/passkeys.md) · [security](docs/stack/security.md) · [admin bot](docs/stack/admin-bot.md) · [backup](docs/stack/backup.md) · [image updates](docs/stack/update.md) · [project updates](docs/stack/project-update.md) |
 | Operations | [keys](docs/ops/keys.md) · [calls](docs/ops/calls.md) · [troubleshooting](docs/ops/troubleshooting.md) · [uninstall](docs/ops/uninstall.md) |
