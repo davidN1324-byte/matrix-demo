@@ -665,7 +665,7 @@ class AdminBot:
     async def send_fix(self, room_id: str, reply_to: str, lines: tuple[str, ...]) -> str:
         """Server commands — as a reply to the notification, a service message (m.notice), in a monospace block."""
         cmds = "\n".join(line.replace("{S}", self.scripts) for line in lines)
-        head = "🛠 On the server (Windows: PowerShell -> wsl -d matrix -u root):"
+        head = "🛠 On the server (Windows: wsl -d selfhosted, then mx; Linux: mx):"
         content = TextMessageEventContent(
             msgtype=MessageType.NOTICE, body=f"{head}\n{cmds}", format=Format.HTML,
             formatted_body=f"{html.escape(head)}<pre><code>{html.escape(cmds)}</code></pre>")
