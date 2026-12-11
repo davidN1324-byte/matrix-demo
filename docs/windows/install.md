@@ -1,6 +1,6 @@
 # Windows: installation
 
-[← Contents](../../README.md) · Back: [WSL distro](wsl-distro.md) · Next: [Windows: every day](daily.md)
+[← Contents](../../README.md) · Back: [Shared WSL distro](selfhosted-distro.md) · Next: [Windows: every day](daily.md)
 
 > **The installation order is in [clean-install.md](../clean-install.md).** This page has the details for steps 3–7.
 
@@ -14,7 +14,7 @@ The stack keeps all data on its own ext4 partitions, attached to WSL with `wsl -
 | `matrix-backup` | restic snapshots (optional) | about the size of `matrix` |
 
 They may sit on a disk shared with other partitions: `start.ps1`/`stop.ps1` mount and unmount only partitions with
-**these labels**. Creating them (on a separate or empty disk — formatting erases it!) from **[WSL matrix]** after
+**these labels**. Creating them (on a separate or empty disk — formatting erases it!) from **[Home]** after
 `wsl --mount \\.\PHYSICALDRIVE<N> --bare`:
 ```bash
 lsblk                                    # find the new disk, e.g. /dev/sdc
@@ -48,13 +48,13 @@ The disk appears in WSL as `/mnt/wsl/matrix`.
 
 ## 4. Project to the disk and init.sh
 
-**[Home]** (`wsl -d matrix -u root`):
+**[Home]** (`wsl -d selfhosted`, then `mx`):
 ```bash
 mkdir -p $DATA_ROOT/stack
 tar -C $PROJECT/stack --exclude=./.env --exclude=./.upstream --exclude=./.migrations --exclude='*.new' -cf - . | tar -C $DATA_ROOT/stack -xf -
 bash $DATA_ROOT/stack/scripts/init.sh example.com
 ```
-Then the keys: [clean-install, step 8](../clean-install.md#step-8-home-keys--wsl-matrix).
+Then the keys: [clean-install, step 8](../clean-install.md#step-8-home-keys--home).
 
 ## 5. First start
 
