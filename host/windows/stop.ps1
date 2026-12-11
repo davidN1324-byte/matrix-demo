@@ -37,7 +37,7 @@ function Test-WslMount([string]$name = $MountName) {
 
 # bash script as root in the project's distro (via base64: quotes and newlines survive); the exit code is the result
 function Invoke-WslRoot([string]$script) {
-  if (-not $StackDistro) { $StackDistro = 'matrix' }
+  if (-not $StackDistro) { $StackDistro = 'selfhosted' }
   $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($script -replace "`r", '')))
   $cmd = 'f=$(mktemp); echo ' + $b64 + ' | base64 -d > $f; bash $f </dev/null; r=$?; rm -f $f; exit $r'
   wsl.exe -d $StackDistro -u root -e bash -c $cmd | Out-Host

@@ -33,8 +33,9 @@ $env:WSL_UTF8 = '1'
 
 $DockerDesktopExe = "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
 
-# The project's WSL distro: sync.sh and post-install.sh run in it (docs/windows/wsl-distro.md)
-$StackDistro = 'matrix'
+# The shared WSL distro of all self-hosted projects: sync.sh and post-install.sh run in it as root
+# (docs/windows/selfhosted-distro.md).
+$StackDistro = 'selfhosted'
 
 # New version in the project folder on start.ps1 (stack\VERSION newer than on the disk):
 #   'ask'  — ask and move it to the disk with sync.sh;  'auto' — without asking;  'off' — do not check

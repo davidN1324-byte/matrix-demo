@@ -128,7 +128,7 @@ if ($mounted -eq $false) {
 }
 
 # 1a. Backup partition (optional, $BackupPartition in config.ps1). An error does not block the start.
-if (-not $StackDistro) { $StackDistro = 'matrix' }
+if (-not $StackDistro) { $StackDistro = 'selfhosted' }
 $BackupMountName = 'matrix-backup'
 if ($BackupPartition -and [int]$BackupPartition -gt 0) {
   $bDrive = $Drive
@@ -310,10 +310,10 @@ if ($runPost) {
   Step 'post-install.sh'
   $code = Invoke-WslRoot "DATA_ROOT=/mnt/wsl/$MountName bash /mnt/wsl/$MountName/stack/scripts/post-install.sh"
   if ($code -ne 0) {
-    Write-Warning "post-install.sh failed. Run it by hand: wsl -d $StackDistro -u root, then bash /mnt/wsl/$MountName/stack/scripts/post-install.sh"
+    Write-Warning "post-install.sh failed. Run it by hand: wsl -d $StackDistro, then mx post-install"
   }
 } elseif ($synced) {
-  Write-Host "    post-install.sh skipped. Later: wsl -d $StackDistro -u root, then bash /mnt/wsl/$MountName/stack/scripts/post-install.sh" -ForegroundColor Yellow
+  Write-Host "    post-install.sh skipped. Later: wsl -d $StackDistro, then mx post-install" -ForegroundColor Yellow
 }
 if ($synced) {
   Write-Host '    Do the "What to do" items from the sync.sh output above (e.g. update files on the VPS).' -ForegroundColor Yellow
@@ -361,6 +361,6 @@ if (-not $NoImageUpdate) {
 }
 
 $dom = (Select-String -Path "$Run\.env" -Pattern '^DOMAIN=(.+)$' | Select-Object -First 1).Matches[0].Groups[1].Value.Trim()
-Write-Host "`nDone. Matrix: https://matrix.$dom (only through the VPS). Check: wsl -d $StackDistro -u root, then bash /mnt/wsl/$MountName/stack/scripts/check.sh" -ForegroundColor Green
+Write-Host "`nDone. Matrix: https://matrix.$dom (only through the VPS). Check: wsl -d $StackDistro, then mx check" -ForegroundColor Green
 Write-Host 'Before shutting down or rebooting into Linux, run stop.ps1.'
 Finish 0
