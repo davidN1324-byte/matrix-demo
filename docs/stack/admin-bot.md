@@ -134,7 +134,7 @@ Under alarm notifications (❌ ⚠️ 🔑 🛡️, 3 wrong codes) the bot immed
 
 ```
 🔑 Authentik administrator login 'admin-1a2b3c' from IP 203.0.113.7 … If it was not you — commands below.
-  └ 🛠 On the server (Windows: PowerShell -> wsl -d matrix -u root):
+  └ 🛠 On the server (Windows: wsl -d selfhosted, then mx; Linux: mx):
     # latest logins: time, name, IP
     bash /mnt/wsl/matrix/stack/scripts/users.sh logins
     # not you: new password, delete keys and codes of 'admin-1a2b3c', end sessions
