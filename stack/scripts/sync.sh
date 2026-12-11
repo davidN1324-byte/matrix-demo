@@ -3,7 +3,7 @@
 # Run FROM THE NEW COPY of the project. Two modes:
 #
 #   1) Installation on the data disk ($DATA_ROOT/stack): stack/ files, .env, migrations. [Home], root:
-#        export DATA_ROOT=/mnt/wsl/matrix   (Linux: /mnt/matrix)
+#        inside the mx shell (DATA_ROOT=/mnt/wsl/matrix, Linux /mnt/matrix)
 #        bash <PROJECT>/stack/scripts/sync.sh [--dry-run]
 #
 #   2) Your whole project folder (stack/, host/, vps/, docs/ …), e.g. D:\matrix\matrix-demo:
@@ -52,7 +52,7 @@ if [ -n "$TO" ]; then
 else
   # --- Mode 1: installation on the data disk ---
   MODE=disk
-  [ "$(id -u)" = 0 ] || die "installation on the disk: run as root (Linux: sudo -i; WSL: wsl -d matrix -u root), then export DATA_ROOT=… and bash …/sync.sh. To update the project folder: --to <folder>"
+  [ "$(id -u)" = 0 ] || die "installation on the disk: run as root inside mx (Windows: in wsl -d selfhosted), then bash …/sync.sh. To update the project folder: --to <folder>"
   if [ -z "${DATA_ROOT:-}" ]; then
     # DATA_ROOT is not set (new session, sudo): look for a mounted disk with the stack installed.
     # Linux /mnt/matrix, Windows (WSL) /mnt/wsl/matrix. The disk marker is checked below.
@@ -64,7 +64,7 @@ else
   fi
   SROOT="$STACK_SRC"
   DROOT="$DATA_ROOT/stack"
-  mountpoint -q "$DATA_ROOT" || die "$DATA_ROOT is not a mount point: the disk is not mounted (in WSL first: export DATA_ROOT=/mnt/wsl/matrix; not via sudo). To update the project folder: --to <folder>"
+  mountpoint -q "$DATA_ROOT" || die "$DATA_ROOT is not a mount point: the disk is not mounted (run it inside mx or sudo DATA_ROOT=/mnt/wsl/matrix bash …). To update the project folder: --to <folder>"
   [ -f "$DROOT/.env" ] || die "$DROOT/.env not found: the project is not installed yet (first installation: init.sh)"
   [ -w "$DROOT/.env" ] || die "no access to $DROOT/.env: run with sudo"
   [ -f "$SROOT/docker-compose.yml" ] || die "$SROOT does not look like the project's stack/ folder"
@@ -245,7 +245,7 @@ if ! $DRY; then
     say "  Check: check.sh"
   else
     say "Project folder updated. If the stack is installed on the data disk, update it too (from this folder):"
-    say "  [Home], root: export DATA_ROOT=/mnt/wsl/matrix   (Linux: /mnt/matrix)"
+    say "  [Home], inside mx (DATA_ROOT=/mnt/wsl/matrix, Linux /mnt/matrix):"
     say "              bash $DROOT/stack/scripts/sync.sh"
   fi
 fi
